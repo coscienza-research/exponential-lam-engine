@@ -205,6 +205,60 @@ def counting_flip_lower_bound(P, N: int, L: int):
     return _as_float_or_array(res)
 
 
+def chebyshev_flip_bound(gamma):
+    """Proposition 1(i): P(X_i^a <= 0) <= min(gamma, 1) / 2.
+
+    Chebyshev's inequality plus the symmetry of the noise terms; tighter than
+    :func:`cantelli_flip_bound` for gamma < 1.
+    """
+    g = np.maximum(np.asarray(gamma, dtype=np.float64), 0.0)
+    return _as_float_or_array(0.5 * np.minimum(g, 1.0))
+
+
+def chebyshev_overlap_bound(gamma):
+    """Proposition 1(i): E[m^(1)] >= max(1 - gamma, 0), the envelope of Figure 1(a)."""
+    g = np.maximum(np.asarray(gamma, dtype=np.float64), 0.0)
+    return _as_float_or_array(np.maximum(1.0 - g, 0.0))
+
+
+def unstable_fraction_bound(P, N: int, L: int):
+    """Proposition 1(ii): expected fraction of stored configurations that are not
+    fixed points, <= N L gamma_N(P) / 2 (union bound over sites, exchangeability).
+
+    By Markov's inequality P(fraction > eps) <= this value / eps.
+    """
+    g = np.asarray(gamma_N_exact(P, N, L), dtype=np.float64)
+    return _as_float_or_array(np.minimum(0.5 * N * L * g, 1.0))
+
+
+#: Proposition 1(iv): above the rate rho_L, liminf P(X_i^a < 0) >= 3/32 at every
+#: site (Paley-Zygmund on the conditional Rademacher sum of the noise terms).
+PALEY_ZYGMUND_INSTABILITY = 3.0 / 32.0
+
+
+def near_copy_gap(L: int) -> dict:
+    """Why the critical rate is exactly rho_L (Proposition 1(iv)).
+
+    Stored tuples with overlap ~ m* in every layer (the near-copies that dominate
+    v_N) occur with probability e^{-N L I_R(m*)}; they are present in the memory
+    at every load rate above L I_R(m*), and
+
+        rho_L - L I_R(m*) = L (L-1) (1 - m*^2) > 0.
+
+    Returns rho_L, L I_R(m*), the gap and its closed form (equal up to rounding).
+    """
+    sp = saddle_point(L)
+    m = sp["m_star"]
+    LIR = L * float(I_R(m))
+    return {
+        "rho_L": sp["rho_L"],
+        "L_IR_mstar": LIR,
+        "gap": sp["rho_L"] - LIR,
+        "gap_closed_form": L * (L - 1) * (1.0 - m * m),
+        "counting_limit": float(L * np.log(2.0)),
+    }
+
+
 # ===========================================================================
 # Reduced-load (gamma) parameterisation & log-domain typical noise
 # ===========================================================================
@@ -453,6 +507,79 @@ def P_for_gamma_cue(
     return max(P_min, int(round(val)))
 
 
+def log_mgf_cue_L2(lam, N: int):
+    """log E[cosh(lam * sinh m)], m = (2k - N)/N, k ~ Bin(N, 1/2): the exact
+    moment generating function of one noise term of the L = 2 seed."""
+    lp = _log_binom_pmf(N)
+    m = (2.0 * np.arange(N + 1, dtype=np.float64) - N) / N
+    lam_arr = np.atleast_1d(np.asarray(lam, dtype=np.float64))
+    out = np.array([float(logsumexp(lp + _logcosh(lv * np.sinh(m)))) for lv in lam_arr])
+    return float(out[0]) if np.ndim(lam) == 0 else out
+
+
+def log_tail_cue_L2(N: int, P, r: float = 1.0, closed_form: bool = False) -> float:
+    """Log of a bound on P(Z_i <= -sinh r) for one target neuron of the L = 2 seed.
+
+    closed_form=False: Chernoff bound optimised over lambda with the exact
+    binomial MGF (:func:`log_mgf_cue_L2`).
+    closed_form=True: Eq. (chernoff-L2) of the paper,
+    -min{N sinh^2 r / (4 sinh^2(1) (P-1)), sqrt(N) sinh r / (2 sqrt(2) sinh 1)}.
+    """
+    from scipy.optimize import minimize_scalar
+
+    if r <= 0.0:
+        return 0.0
+    Pm1 = float(P) - 1.0
+    if Pm1 <= 0.0:
+        return -np.inf
+    s = float(np.sinh(r))
+    if closed_form:
+        c = float(np.sinh(1.0)) ** 2
+        return -min(
+            N * s * s / (4.0 * c * Pm1), np.sqrt(N) * s / (2.0 * np.sqrt(2.0 * c))
+        )
+    res = minimize_scalar(
+        lambda lv: -lv * s + Pm1 * log_mgf_cue_L2(lv, N),
+        bounds=(1e-10, 50.0 * N),
+        method="bounded",
+        options={"xatol": 1e-10},
+    )
+    return float(min(res.fun, 0.0))
+
+
+def exact_recovery_failure_bound_L2(
+    N: int, P, r: float = 1.0, closed_form: bool = False
+) -> float:
+    """Proposition 2(iii), L = 2: the seed fails to recover the whole target with
+    probability at most min(1, N * tail) (union bound over the N target neurons).
+    Tends to zero whenever P log N / N -> 0."""
+    lt = log_tail_cue_L2(N, P, r=r, closed_form=closed_form)
+    return float(min(1.0, np.exp(np.log(N) + lt)))
+
+
+def P_max_exact_recovery_L2(
+    N: int, r: float = 1.0, failure: float = 0.5, closed_form: bool = False
+) -> int:
+    """Largest P for which the bound certifies exact recovery by the L = 2 seed
+    with probability at least 1 - failure (e.g. 16 at N = 128, r = 1)."""
+
+    def ok(P):
+        return exact_recovery_failure_bound_L2(N, P, r, closed_form) <= failure
+
+    if not ok(2):
+        return 1
+    lo, hi = 2, 4
+    while ok(hi):
+        lo, hi = hi, 2 * hi
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        if ok(mid):
+            lo = mid
+        else:
+            hi = mid
+    return lo
+
+
 # ===========================================================================
 # Reference dynamics (single state)
 # ===========================================================================
@@ -528,6 +655,64 @@ def one_step_parallel(
     sn = np.sign(H).astype(np.int8)
     sn[sn == 0] = 1
     return sn
+
+
+def relax_async(
+    xi: np.ndarray,
+    sigma: np.ndarray,
+    free_layers=None,
+    max_sweeps: int = 50,
+    rng=None,
+) -> tuple[np.ndarray, int, bool]:
+    """Algorithm 1: asynchronous zero-temperature dynamics with the exact field.
+
+    Neurons of ``free_layers`` (default: all) are visited one at a time, in a
+    fresh random order at every sweep, and set to sign(h_i^a) from the current
+    state (unchanged if h_i^a = 0); the other layers stay clamped. With
+    G_mu^a = sum_{b != a} m_mu^b,
+
+        h_i^a = sum_mu exp(N sum_{b<c} m_mu^b m_mu^c - xi_i^{mu,a} sigma_i^a G_mu^a)
+                       * sinh(xi_i^{mu,a} G_mu^a)
+
+    up to the positive factor exp(-N C(L,2)). Every flip lowers the energy by
+    2N|h_i^a|, so the dynamics stops at a fixed point after finitely many flips.
+    Overlaps, their sums and the pair energies are updated in O(P) per flip.
+
+    Returns (final state, number of sweeps that flipped a neuron, converged).
+    """
+    rng = rng or np.random.default_rng()
+    _, L, N = xi.shape
+    if sigma.shape != (L, N):
+        raise ValueError(f"sigma shape {sigma.shape} != (L,N)=({L},{N})")
+    free = list(range(L)) if free_layers is None else list(free_layers)
+    xf = xi.astype(np.float64)
+    s = sigma.astype(np.int8).copy()
+    neurons = [(a, i) for a in free for i in range(N)]
+    sweeps = 0
+    for t in range(1, max_sweeps + 1):
+        m = np.einsum("pln,ln->pl", xf, s.astype(np.float64)) / N
+        S = m.sum(axis=1)
+        NQ = 0.5 * N * (S * S - (m * m).sum(axis=1))
+        changed = False
+        for k in rng.permutation(len(neurons)):
+            a, i = neurons[k]
+            xa = xf[:, a, i]
+            sa = float(s[a, i])
+            G = S - m[:, a]
+            arg = NQ - xa * sa * G
+            h = float((np.exp(arg - arg.max()) * np.sinh(xa * G)).sum())
+            new = 1.0 if h > 0 else (-1.0 if h < 0 else sa)
+            if new != sa:
+                d = (2.0 / N) * new * xa
+                NQ += N * d * G
+                m[:, a] += d
+                S += d
+                s[a, i] = int(new)
+                changed = True
+        if not changed:
+            return s, sweeps, True
+        sweeps = t
+    return s, sweeps, False
 
 
 def initial_state(xi, mu0=0, r=1.0, rng=None) -> np.ndarray:

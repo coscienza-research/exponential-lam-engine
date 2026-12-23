@@ -7,8 +7,8 @@ authors:
     family-names: Ladiana
 repository-code: "https://github.com/coscienza-research/exponential-lam-engine"
 license: MIT
-version: 0.1.0
-date-released: 2026-07-31
+version: 0.2.0
+date-released: 2026-12-23
 preferred-citation:
   type: article
   authors:

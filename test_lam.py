@@ -353,6 +353,131 @@ def test_torch_dynamics_and_relax():
     assert np.array_equal(dn_t, dn_n)
 
 
+def test_proposition1_rate_and_bounds_r2():
+    # Proposition 1(iv): the near-copies dominating v_N are present above L I_R(m*)
+    for L in (2, 3, 4):
+        d = lam_engine.near_copy_gap(L)
+        assert d["gap"] == pytest.approx(d["gap_closed_form"], rel=1e-9, abs=1e-12)
+        assert 0.0 < d["L_IR_mstar"] < d["rho_L"] < d["counting_limit"]
+    assert lam_engine.near_copy_gap(2)["gap"] == pytest.approx(0.16637, abs=1e-4)
+    assert lam_engine.near_copy_gap(3)["gap"] == pytest.approx(8.089e-3, abs=1e-5)
+    assert lam_engine.PALEY_ZYGMUND_INSTABILITY == pytest.approx(3.0 / 32.0)
+
+    # Proposition 1(i): Chebyshev + symmetry, tighter than Cantelli for gamma < 1
+    assert lam_engine.chebyshev_flip_bound(0.4) == pytest.approx(0.2)
+    assert lam_engine.chebyshev_flip_bound(3.0) == pytest.approx(0.5)
+    assert lam_engine.chebyshev_flip_bound(0.5) < lam_engine.cantelli_flip_bound(0.5)
+    assert lam_engine.chebyshev_overlap_bound(0.4) == pytest.approx(0.6)
+    assert lam_engine.chebyshev_overlap_bound(2.0) == 0.0
+    g = np.array([0.1, 0.5, 2.0])
+    assert np.allclose(lam_engine.chebyshev_overlap_bound(g), [0.9, 0.5, 0.0])
+
+    # Proposition 1(ii): expected fraction of unstable stored configurations
+    gN = lam_engine.gamma_N_exact(100, 10, 2)
+    assert lam_engine.unstable_fraction_bound(100, 10, 2) == pytest.approx(
+        min(10 * 2 * gN / 2.0, 1.0)
+    )
+    assert lam_engine.unstable_fraction_bound(10**9, 10, 2) == 1.0
+
+
+def test_proposition2_exact_recovery_L2():
+    # exact MGF of one noise term vanishes at lambda -> 0
+    assert lam_engine.log_mgf_cue_L2(1e-12, 32) == pytest.approx(0.0, abs=1e-12)
+    vals = lam_engine.log_mgf_cue_L2(np.array([0.5, 1.0]), 32)
+    assert vals.shape == (2,) and np.all(vals > 0.0)
+
+    # the optimised bound is never weaker than the closed form of the paper
+    for N in (64, 128, 512):
+        for P in (3, 10, 40):
+            opt = lam_engine.log_tail_cue_L2(N, P, 1.0)
+            cf = lam_engine.log_tail_cue_L2(N, P, 1.0, closed_form=True)
+            assert opt <= cf + 1e-9
+    assert lam_engine.log_tail_cue_L2(64, 1, 1.0) == -np.inf
+    assert lam_engine.log_tail_cue_L2(64, 5, 0.0) == 0.0
+
+    # numbers quoted in Section 6.1 and Appendix B.7
+    assert lam_engine.P_max_exact_recovery_L2(128, 1.0) == 16
+    assert lam_engine.P_max_exact_recovery_L2(1000, 1.0) == 91
+    assert lam_engine.P_max_exact_recovery_L2(1000, 1.0, closed_form=True) == 33
+    assert lam_engine.P_max_exact_recovery_L2(4, 0.1) == 1
+
+    # Monte Carlo: the seed of the engine fails no more often than the bound
+    rng = np.random.default_rng(3)
+    N, P, T = 128, 10, 300
+    bound = lam_engine.exact_recovery_failure_bound_L2(N, P, 1.0)
+    assert bound < 1.0
+    fails = 0
+    for _ in range(T):
+        xi = rng.choice([-1, 1], size=(P, 2, N)).astype(np.int8)
+        cue = xi[:1].copy()
+        seeded = lam_engine_torch.cue_seed_numpy(xi, cue, known_layers=[0])
+        fails += int(not np.array_equal(seeded[0, 1], xi[0, 1]))
+    assert fails / T <= bound + 0.05
+
+
+def test_async_dynamics_algorithm1():
+    rng = np.random.default_rng(5)
+    for L, N, P in ((2, 12, 300), (3, 8, 400)):
+        xi = rng.choice(np.array([-1, 1], dtype=np.int8), size=(P, L, N))
+        s0 = lam_engine.initial_state(xi, mu0=0, r=0.4, rng=rng)
+        e0 = lam_engine.hamiltonian_energy(xi, s0)
+        s, sweeps, conv = lam_engine.relax_async(xi, s0, max_sweeps=100, rng=rng)
+        assert conv and sweeps >= 0
+        e = lam_engine.hamiltonian_energy(xi, s)
+        assert e <= e0 + 1e-9 * abs(e0)
+        # the final state is a fixed point: no single flip lowers the energy
+        for a in range(L):
+            for i in range(N):
+                s2 = s.copy()
+                s2[a, i] *= -1
+                assert lam_engine.hamiltonian_energy(xi, s2) >= e - 1e-9 * abs(e)
+        # a stored configuration far below capacity is left unchanged
+        s_st, sw_st, conv_st = lam_engine.relax_async(xi, xi[1].copy(), rng=rng)
+        assert conv_st and sw_st == 0 and np.array_equal(s_st, xi[1])
+        # clamped layers never move
+        s_c, _, _ = lam_engine.relax_async(
+            xi, s0, free_layers=[L - 1], max_sweeps=50, rng=rng
+        )
+        assert np.array_equal(s_c[: L - 1], s0[: L - 1])
+    with pytest.raises(ValueError):
+        lam_engine.relax_async(xi, np.ones((L + 1, N), dtype=np.int8))
+
+
+@pytest.mark.skipif(
+    not lam_engine_torch.torch_available(), reason="PyTorch not installed"
+)
+def test_async_dynamics_torch():
+    rng = np.random.default_rng(7)
+    L, N, P, B = 3, 8, 300, 5
+    xi = rng.choice(np.array([-1, 1], dtype=np.int8), size=(P, L, N))
+    s0 = np.stack(
+        [lam_engine.initial_state(xi, mu0=b, r=0.5, rng=rng) for b in range(B)]
+    )
+    out, sw, dn = lam_engine_torch.iterate_async_auto(
+        xi, s0, 100, device="cpu", seed=1, return_info=True
+    )
+    assert dn.all() and out.dtype == np.int8 and sw.shape == (B,)
+    for b in range(B):
+        e = lam_engine.hamiltonian_energy(xi, out[b])
+        assert e <= lam_engine.hamiltonian_energy(xi, s0[b]) * (1 - 1e-6)
+        for a in range(L):
+            for i in range(N):
+                s2 = out[b].copy()
+                s2[a, i] *= -1
+                assert lam_engine.hamiltonian_energy(xi, s2) >= e - 1e-5 * abs(e)
+    out_c = lam_engine_torch.iterate_async_auto(
+        xi, s0, 20, clamp_layers=[0, 1], device="cpu", seed=2
+    )
+    assert np.array_equal(out_c[:, :2], s0[:, :2])
+
+    # one-step states agree with the exact field of the reference engine
+    st = lam_engine_torch.one_step_static_auto(xi, s0, device="cpu")
+    for b in range(B):
+        H = lam_engine.compute_local_field(xi, s0[b], mode="exact")
+        sure = np.abs(H) > 1e-5 * np.abs(H).max()
+        assert np.array_equal(st[b][sure], np.sign(H)[sure].astype(np.int8))
+
+
 def test_validation_guards():
     with pytest.raises(ValueError):
         lam_engine.I_R(1.5)
@@ -416,3 +541,13 @@ def test_no_torch(monkeypatch):
 
     cue = lam_engine_torch.cue_seed_auto(xi, sig0, known_layers=[0])
     assert cue.shape == (3, 2, 8)
+
+    # Algorithm 1 and one-step states without PyTorch (NumPy reference path)
+    out, sw, dn = lam_engine_torch.iterate_async_auto(
+        xi, sig0, n_steps=10, clamp_layers=[0], seed=3, return_info=True
+    )
+    assert out.shape == (3, 2, 8) and dn.all() and sw.shape == (3,)
+    assert np.array_equal(out[:, 0], sig0[:, 0])
+    assert lam_engine_torch.iterate_async_auto(xi, sig0, n_steps=2).shape == (3, 2, 8)
+    st = lam_engine_torch.one_step_static_auto(xi, sig0)
+    assert st.shape == (3, 2, 8)

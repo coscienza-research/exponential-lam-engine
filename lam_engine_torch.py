@@ -3,6 +3,11 @@ lam_engine_torch.py
 ===================
 GPU-batched LAM dynamics (PyTorch) with a transparent NumPy fallback.
 
+The dynamics of the paper is the asynchronous exact-field rule of Algorithm 1
+(:func:`iterate_async_batched`, :func:`iterate_async_auto`), started for
+retrieval from the cue-driven seed (:func:`cue_seed_batched`). The synchronous
+functions (``*_parallel_*``) implement the variant compared in Appendix G.
+
 Runs unmodified on CPU-only machines (the NumPy fallback path, `*_numpy` functions)
 and on a CUDA GPU when available.
 """
@@ -276,6 +281,174 @@ def relax_parallel_batched_numpy(
             steps[b] = t
         out[b] = s
     return out, steps, done
+
+
+# ---------------------------------------------------------------------------
+# Asynchronous exact-field dynamics (Algorithm 1 of the paper)
+# ---------------------------------------------------------------------------
+def _pairs(m):
+    """sum_{b<c} m^b m^c along the last axis."""
+    s = m.sum(-1)
+    return 0.5 * (s * s - (m * m).sum(-1))
+
+
+def exact_field_all(xi_t, sigma_t, site_chunk: int = _DEFAULT_CHUNK):
+    """Exact single-flip fields h_i^a of every neuron, all from the same state.
+
+    Returns (B,L,N) float32, each field up to a positive per-(trial, site) factor,
+    which leaves its sign unchanged.
+    """
+    _, L, N = xi_t.shape
+    m = torch.einsum("pln,bln->bpl", xi_t, sigma_t) / N
+    NQ = N * _pairs(m)
+    G = m.sum(-1, keepdim=True) - m
+    h = torch.empty_like(sigma_t)
+    for s in range(0, N, site_chunk):
+        e = min(s + site_chunk, N)
+        xi_c = xi_t[:, :, s:e]
+        x = xi_c.unsqueeze(0) * sigma_t[:, :, s:e].unsqueeze(1)
+        for a in range(L):
+            Ga = G[:, :, a].unsqueeze(-1)
+            arg = NQ.unsqueeze(-1) - x[:, :, a, :] * Ga
+            mx = arg.amax(dim=1, keepdim=True)
+            w = torch.exp(arg - mx) * torch.sinh(xi_c[:, a, :].unsqueeze(0) * Ga)
+            h[:, a, s:e] = w.sum(dim=1)
+    return h
+
+
+def one_step_static_batched(xi_t, sigma_t, site_chunk: int = _DEFAULT_CHUNK):
+    """sign of the exact field at every neuron, all evaluated on the same state
+    (ties keep the current value). Its overlap with a stored configuration is the
+    one-step overlap m^(1) of the theory; it is a static quantity, not a dynamics."""
+    h = exact_field_all(xi_t, sigma_t, site_chunk)
+    return torch.where(h > 0, 1.0, torch.where(h < 0, -1.0, sigma_t))
+
+
+def iterate_async_batched(
+    xi_t,
+    sigma_t,
+    n_steps: int,
+    clamp_layers=None,
+    seed: int = 0,
+    return_info: bool = False,
+):
+    """Algorithm 1 for a batch of B trials: at most ``n_steps`` asynchronous sweeps
+    of the exact-field dynamics.
+
+    One sweep visits every neuron of the free layers once, in a random order drawn
+    per sweep and shared by the batch; clamped layers never move; ties keep the
+    current value; a trial stops at the first sweep without flips. Overlaps, their
+    sums and the pair energies are updated in O(P) per flip and recomputed at the
+    start of every sweep. Returns the final (B,L,N) state and, if ``return_info``,
+    the per-trial number of sweeps with a flip and the converged flag.
+    """
+    _, L, N = xi_t.shape
+    B = sigma_t.shape[0]
+    clamp = set(clamp_layers or [])
+    free = [a for a in range(L) if a not in clamp]
+    neurons = torch.tensor([(a, i) for a in free for i in range(N)], dtype=torch.long)
+    s = sigma_t.clone()
+    gen = torch.Generator().manual_seed(int(seed))
+    done = torch.zeros(B, dtype=torch.bool, device=s.device)
+    sweeps = torch.zeros(B, dtype=torch.int32, device=s.device)
+    for t in range(1, n_steps + 1):
+        m = torch.einsum("pln,bln->bpl", xi_t, s) / N
+        S = m.sum(-1)
+        NQ = N * _pairs(m)
+        changed = torch.zeros(B, dtype=torch.bool, device=s.device)
+        order = neurons[torch.randperm(len(neurons), generator=gen)]
+        for a, i in order.tolist():
+            xa = xi_t[:, a, i]
+            sa = s[:, a, i]
+            G = S - m[:, :, a]
+            arg = NQ - (xa.unsqueeze(0) * sa.unsqueeze(1)) * G
+            mx = arg.amax(dim=1, keepdim=True)
+            h = (torch.exp(arg - mx) * torch.sinh(xa.unsqueeze(0) * G)).sum(1)
+            new = torch.where(h > 0, 1.0, torch.where(h < 0, -1.0, sa))
+            fl = (new != sa) & ~done
+            if bool(fl.any()):
+                idx = fl.nonzero().flatten()
+                d = (2.0 / N) * new[idx].unsqueeze(1) * xa.unsqueeze(0)
+                NQ[idx] += N * d * G[idx]
+                m[idx, :, a] += d
+                S[idx] += d
+                s[idx, a, i] = new[idx]
+                changed |= fl
+        sweeps[changed] = t
+        done |= ~changed
+        if bool(done.all()):
+            break
+    if return_info:
+        return s, sweeps, done
+    return s
+
+
+def iterate_async_auto(
+    xi: np.ndarray,
+    sigma_batch: np.ndarray,
+    n_steps: int,
+    clamp_layers=None,
+    device: str = DEVICE,
+    seed: int = 0,
+    return_info: bool = False,
+):
+    """Algorithm 1 on CUDA/CPU PyTorch if available, else the NumPy reference
+    :func:`lam_engine.relax_async` trial by trial. Returns (B,L,N) int8 (and, if
+    ``return_info``, sweeps with a flip and converged flags as NumPy arrays)."""
+    dev = _resolve_torch_device(device)
+    if dev is not None:
+        xi_t = to_xi_tensor(xi, device=dev)
+        sig_t = torch.as_tensor(sigma_batch, dtype=torch.float32, device=dev)
+        out, sw, dn = iterate_async_batched(
+            xi_t, sig_t, n_steps, clamp_layers=clamp_layers, seed=seed, return_info=True
+        )
+        out = out.cpu().numpy().astype(np.int8)
+        if return_info:
+            return out, sw.cpu().numpy().astype(np.int32), dn.cpu().numpy().astype(bool)
+        return out
+    from lam_engine import relax_async
+
+    L = xi.shape[1]
+    clamp = set(clamp_layers or [])
+    free = [a for a in range(L) if a not in clamp]
+    rng = np.random.default_rng(seed)
+    B = sigma_batch.shape[0]
+    out = np.empty_like(sigma_batch, dtype=np.int8)
+    sw = np.zeros(B, dtype=np.int32)
+    dn = np.zeros(B, dtype=bool)
+    for b in range(B):
+        out[b], sw[b], dn[b] = relax_async(
+            xi, sigma_batch[b], free_layers=free, max_sweeps=n_steps, rng=rng
+        )
+    if return_info:
+        return out, sw, dn
+    return out
+
+
+def one_step_static_auto(
+    xi: np.ndarray,
+    sigma_batch: np.ndarray,
+    device: str = DEVICE,
+    site_chunk: int = _DEFAULT_CHUNK,
+) -> np.ndarray:
+    """One-step overlap states (exact field, ties keep the current value)."""
+    dev = _resolve_torch_device(device)
+    if dev is not None:
+        xi_t = to_xi_tensor(xi, device=dev)
+        sig_t = torch.as_tensor(sigma_batch, dtype=torch.float32, device=dev)
+        return (
+            one_step_static_batched(xi_t, sig_t, site_chunk)
+            .cpu()
+            .numpy()
+            .astype(np.int8)
+        )
+    from lam_engine import compute_local_field
+
+    out = np.empty_like(sigma_batch, dtype=np.int8)
+    for b in range(sigma_batch.shape[0]):
+        H = compute_local_field(xi, sigma_batch[b], mode="exact")
+        out[b] = np.where(H > 0, 1, np.where(H < 0, -1, sigma_batch[b])).astype(np.int8)
+    return out
 
 
 # ---------------------------------------------------------------------------
