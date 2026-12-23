@@ -274,7 +274,7 @@ def test_theory_predictions():
         lam_engine.theory_basin_finiteN(L, 1, N, r=-1.0, sigma2_per_pattern=0.0) == -1.0
     )
 
-    # Multi-draw R1 typical finite-N wrapper
+    # Typical finite-N basin, averaged over several memories
     res_typ = lam_engine.theory_basin_finiteN_typical(
         L=2, P=6, N=10, r=[0.2, 0.8], n_draws=3, n_calib=10, base_seed=42
     )

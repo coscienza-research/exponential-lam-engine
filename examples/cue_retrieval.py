@@ -1,13 +1,13 @@
-"""Retrieval of the target from the cue: the seed of Proposition 2.
+"""Seed of the target from the cue (Proposition 2).
 
 (a) Target overlap after the cue-driven seed against the exact reduced load
     gamma_N^cue, for L = 3 (N = 6, 7) and L = 2 (N = 16, 64), with the profile
-    erf(1/sqrt(2 gamma)) and the rigorous bound of Proposition 2(i).
+    erf(1/sqrt(2 gamma)) and the bound of Proposition 2(i).
 (b) L = 2, N = 128: probability that the seed recovers the whole target, with
-    the lower bounds certified by Chebyshev's inequality (part (i)) and by the
-    Chernoff bound with the exact binomial moment generating function (part (iii)).
+    the lower bounds from Chebyshev's inequality (part (i)) and from the Chernoff
+    bound with the exact binomial moment generating function (part (iii)).
 
-Run:  python examples/cue_retrieval.py     (about a minute)
+Run:  python examples/cue_retrieval.py     (about 5 s)
 Output: docs/figures/cue_retrieval.png
 """
 
@@ -71,14 +71,14 @@ def make_figure(a, b):
     apply_style()
     fig, (ax, bx) = plt.subplots(1, 2, figsize=(7.2, 2.7), layout="constrained")
     g = np.geomspace(0.01, 40, 300)
-    ax.plot(g, erf(1 / np.sqrt(2 * g)), color=THEORY, lw=1.2, label="profile")
+    ax.plot(g, erf(1 / np.sqrt(2 * g)), color=THEORY, lw=1.2, label="erf profile")
     ax.plot(
         g,
         np.maximum(eng.cue_envelope(g), 0.0),
         color=THEORY,
         lw=1.0,
         ls="--",
-        label="rigorous bound",
+        label="bound, Prop. 2(i)",
     )
     markers = {6: "o", 7: "s", 16: "^", 64: "D"}
     for (L, N), arr in a.items():

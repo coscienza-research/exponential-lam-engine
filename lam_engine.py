@@ -251,8 +251,9 @@ def simultaneous_rate(L: int) -> float:
 def expected_distance1_pairs(P, N: int, L: int):
     """Expected number of unordered pairs of stored tuples at joint Hamming
     distance one from each other or from each other's negative:
-    P (P - 1) L N 2^{-LN}. All stored configurations are fixed points roughly
-    with probability exp(-this value) (Proposition 1(v) and its simulation)."""
+    P (P - 1) L N 2^{-LN}. At small N the probability that all stored
+    configurations are fixed points is close to exp(-this value)
+    (examples/simultaneous_stability.py)."""
     P_arr = np.asarray(P, dtype=np.float64)
     log_val = np.log(L * N) - L * N * np.log(2.0)
     return _as_float_or_array(P_arr * np.maximum(P_arr - 1.0, 0.0) * np.exp(log_val))
@@ -295,7 +296,7 @@ def distance1_pairs(xi: np.ndarray) -> int:
 
 
 def near_copy_gap(L: int) -> dict:
-    """Why the critical rate is exactly rho_L (Proposition 1(iv)).
+    """Gap between rho_L and the rate L I_R(m*) of the near-copies (Proposition 1(iv)).
 
     Stored tuples with overlap ~ m* in every layer (the near-copies that dominate
     v_N) occur with probability e^{-N L I_R(m*)}; they are present in the memory
@@ -580,7 +581,7 @@ def log_tail_cue_L2(N: int, P, r: float = 1.0, closed_form: bool = False) -> flo
 
     closed_form=False: Chernoff bound optimised over lambda with the exact
     binomial MGF (:func:`log_mgf_cue_L2`).
-    closed_form=True: Eq. (chernoff-L2) of the paper,
+    closed_form=True: the closed form of Appendix B.7 of the paper,
     -min{N sinh^2 r / (4 sinh^2(1) (P-1)), sqrt(N) sinh r / (2 sqrt(2) sinh 1)}.
     """
     from scipy.optimize import minimize_scalar
@@ -658,7 +659,7 @@ def compute_local_field(
 ) -> np.ndarray:
     """Local field H (shape (L,N)) for a single state sigma.
 
-    mode="cavity": Eq. (local-field) cavity decomposition used throughout the paper.
+    mode="cavity": cavity decomposition of the local field, as in the paper.
     mode="exact": exact single-flip energy difference gradient of H(sigma).
     """
     if mode not in ("cavity", "exact"):
@@ -949,7 +950,7 @@ def theory_basin_finiteN_typical(
     base_seed: int = 42,
     prob_threshold: float = 1e-12,
 ) -> dict:
-    """R1 log-domain typical finite-N basin prediction averaged across independent store draws."""
+    """Log-domain typical finite-N basin prediction averaged over independent memories."""
     r_arr = np.atleast_1d(np.asarray(r, dtype=np.float64))
     calib = max(P, 1) if n_calib is None else n_calib
     seeds = [base_seed] + list(range(1, n_draws))

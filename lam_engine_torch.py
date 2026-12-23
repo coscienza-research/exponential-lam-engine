@@ -1,15 +1,14 @@
 """
 lam_engine_torch.py
 ===================
-GPU-batched LAM dynamics (PyTorch) with a transparent NumPy fallback.
+Batched LAM dynamics with PyTorch, on GPU or CPU.
 
-The dynamics of the paper is the asynchronous exact-field rule of Algorithm 1
-(:func:`iterate_async_batched`, :func:`iterate_async_auto`), started for
-retrieval from the cue-driven seed (:func:`cue_seed_batched`). The synchronous
-functions (``*_parallel_*``) implement the variant compared in Appendix G.
-
-Runs unmodified on CPU-only machines (the NumPy fallback path, `*_numpy` functions)
-and on a CUDA GPU when available.
+Algorithm 1 of the paper (asynchronous dynamics with the exact field) is
+:func:`iterate_async_batched`; retrieval starts from the seed computed by
+:func:`cue_seed_batched`. The ``*_parallel_*`` functions implement the
+synchronous dynamics of Appendix G. The ``*_auto`` functions use PyTorch when it
+is installed and the NumPy versions (``*_numpy``, or :mod:`lam_engine`)
+otherwise.
 """
 
 from __future__ import annotations
@@ -62,7 +61,7 @@ def one_step_parallel_batched(
 ):
     """One synchronous parallel update of B states. Returns (B,L,N) float32 +-1.
 
-    mode="cavity": Eq. (local-field) cavity rule used throughout the paper.
+    mode="cavity": cavity decomposition of the local field, as in the paper.
     mode="exact": exact single-flip energy gradient of the pairwise Hamiltonian.
     """
     if mode not in ("cavity", "exact"):
@@ -452,7 +451,7 @@ def one_step_static_auto(
 
 
 # ---------------------------------------------------------------------------
-# Unified entry points: dispatch to GPU or NumPy transparently
+# Entry points: PyTorch if installed, otherwise NumPy
 # ---------------------------------------------------------------------------
 def iterate_parallel_auto(
     xi: np.ndarray,

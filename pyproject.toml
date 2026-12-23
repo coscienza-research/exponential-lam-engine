@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "exponential-lam-engine"
 version = "0.2.0"
-description = "Monte Carlo engine and analytical theory for Multilayer Hetero-Associative Exponential Hopfield Networks."
+description = "Dynamics and theory of the exponential hetero-associative network of arXiv:2607.29554."
 readme = "README.md"
 requires-python = ">=3.10"
 authors = [

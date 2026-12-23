@@ -1,19 +1,19 @@
-"""Whole-memory stability: the birthday threshold of Proposition 1(v).
+"""Stability of all stored configurations at once (Proposition 1(v)).
 
-All stored configurations are fixed points simultaneously exactly up to the load
-rate (L/2) log 2: above it, two stored tuples differ in a single bit, and since
-the field at that bit is the same for both configurations, one of the two is
-not a fixed point. This script draws random memories around the load at which
-the expected number of such pairs, P (P - 1) L N 2^{-LN} (pairs at distance one
-from each other or from each other's negative), equals one, and checks
+All stored configurations are fixed points simultaneously up to the load rate
+(L/2) log 2. Above it, two stored tuples differ in a single bit; the field at
+that bit is the same for both configurations, so one of the two is not a fixed
+point. The script draws random memories around the load at which the expected
+number of pairs at distance one from each other or from each other's negative,
+E = P (P - 1) L N 2^{-LN}, equals one, and records for each load
 
-  * that all stored configurations are fixed points exactly when no such pair
-    exists (the exceptions are ties, a zero field at the differing bit);
-  * that the fraction of fully stable memories is close to exp(-E[#pairs]).
+  * how often "all stored configurations are fixed points" coincides with
+    "no such pair" (the exceptions are ties, a zero field at the differing bit);
+  * the fraction of memories with all configurations fixed, against exp(-E).
 
-These are the numbers quoted in Appendix B.6 of the paper.
+The numbers are those of Appendix B.6 of the paper.
 
-Run:  python examples/simultaneous_stability.py     (about one minute)
+Run:  python examples/simultaneous_stability.py     (about 1 min)
 Output: examples/results/simultaneous_stability.csv,
         docs/figures/simultaneous_stability.png
 """

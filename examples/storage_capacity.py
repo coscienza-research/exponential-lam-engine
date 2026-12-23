@@ -1,12 +1,12 @@
-"""Stability of a stored configuration and the three rates of Proposition 1.
+"""Stability of a stored configuration (Proposition 1).
 
 (a) One-step overlap at a stored configuration (L = 2) against the number of
-    stored tuples, Monte Carlo against the closed form erf(1/sqrt(2 gamma)) and
-    the rigorous finite-N envelope max{1 - gamma_N, 0} of Proposition 1(i).
-(b) Distance of the exact stability rate rho_L (Proposition 1(ii) and (iv))
-    from the counting limit L log 2 (part (iii)), against the number of layers.
+    stored tuples: simulations, the profile erf(1/sqrt(2 gamma)) and the
+    finite-N bound max{1 - gamma_N, 0} of Proposition 1(i).
+(b) L log 2 - rho_L against L: distance of the stability rate rho_L
+    (Proposition 1(ii) and (iv)) from the counting bound (part (iii)).
 
-Run:  python examples/storage_capacity.py      (about one minute on one CPU core)
+Run:  python examples/storage_capacity.py      (about 15 s)
 Output: docs/figures/storage_capacity.png
 """
 
@@ -79,8 +79,8 @@ def make_figure(data: dict, L: int = 2):
     ax.set_xlabel("Stored tuples P")
     ax.set_ylabel("One-step overlap at a stored tuple")
     ax.set_title(f"Stability of one stored tuple (L = {L})")
-    ax.plot([], [], color=REFERENCE, lw=1.2, label="closed form")
-    ax.plot([], [], color=REFERENCE, lw=1.0, ls="--", label="rigorous envelope")
+    ax.plot([], [], color=REFERENCE, lw=1.2, label="erf profile")
+    ax.plot([], [], color=REFERENCE, lw=1.0, ls="--", label="bound, Prop. 1(i)")
     ax.plot([], [], "o", color=REFERENCE, mfc="white", ms=3.5, label="simulation")
     ax.legend(loc="lower left")
     ax.set_ylim(-0.05, 1.05)
@@ -99,8 +99,8 @@ def make_figure(data: dict, L: int = 2):
             fontsize=8,
         )
     bx.set_xlabel("Layers L")
-    bx.set_ylabel(r"Counting limit minus rate, $L\log 2-\rho_L$")
-    bx.set_title("The stability rate approaches the counting limit")
+    bx.set_ylabel(r"$L\log 2-\rho_L$")
+    bx.set_title("Distance from the counting bound")
     bx.set_xticks(Ls)
     bx.margins(x=0.06)
     return fig

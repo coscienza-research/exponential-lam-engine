@@ -1,4 +1,4 @@
-"""Shared plotting style for the examples (plain matplotlib, no extra packages)."""
+"""Plotting style shared by the examples."""
 
 from __future__ import annotations
 
