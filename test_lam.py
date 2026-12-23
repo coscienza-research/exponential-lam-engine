@@ -380,6 +380,50 @@ def test_proposition1_rate_and_bounds_r2():
     assert lam_engine.unstable_fraction_bound(10**9, 10, 2) == 1.0
 
 
+def test_proposition1_simultaneous_stability():
+    assert lam_engine.simultaneous_rate(2) == pytest.approx(np.log(2.0))
+    assert lam_engine.simultaneous_rate(3) == pytest.approx(1.5 * np.log(2.0))
+    for L in (2, 3, 4, 6):
+        # the whole-memory threshold lies above the union-bound value rho_L / 2
+        rho = lam_engine.saddle_point(L)["rho_L"]
+        assert rho / 2.0 < lam_engine.simultaneous_rate(L) < rho
+    assert lam_engine.expected_distance1_pairs(2**6, 6, 2) == pytest.approx(
+        64 * 63 * 12 * 2.0**-12
+    )
+    assert np.allclose(
+        lam_engine.expected_distance1_pairs(np.array([1, 2]), 6, 2),
+        [0.0, 24 * 2.0**-12],
+    )
+
+    rng = np.random.default_rng(11)
+    for L, N in ((2, 8), (3, 5)):
+        xi = rng.choice(np.array([-1, 1], dtype=np.int8), size=(40, L, N))
+        while lam_engine.distance1_pairs(xi) > 0:
+            xi = rng.choice(np.array([-1, 1], dtype=np.int8), size=(40, L, N))
+        fp = lam_engine.stored_fixed_points(xi, chunk=7)
+        assert fp.all()
+        # two stored tuples that differ in one bit cannot both be fixed points:
+        # the field at that bit is the same for both
+        xi2 = xi.copy()
+        xi2[1] = xi2[0]
+        xi2[1, L - 1, 2] *= -1
+        assert lam_engine.distance1_pairs(xi2) >= 1
+        fp2 = lam_engine.stored_fixed_points(xi2)
+        assert fp2[0] != fp2[1]
+        H = lam_engine.compute_local_field(xi2, xi2[0], mode="exact")
+        H1 = lam_engine.compute_local_field(xi2, xi2[1], mode="exact")
+        assert H[L - 1, 2] == pytest.approx(H1[L - 1, 2], rel=1e-12)
+        # the same with the negative of a stored tuple
+        xi3 = xi.copy()
+        xi3[1] = -xi3[0]
+        xi3[1, 0, 1] *= -1
+        assert lam_engine.distance1_pairs(xi3) >= 1
+        fp3 = lam_engine.stored_fixed_points(xi3)
+        assert fp3[0] != fp3[1]
+    with pytest.raises(ValueError):
+        lam_engine.simultaneous_rate(1)
+
+
 def test_proposition2_exact_recovery_L2():
     # exact MGF of one noise term vanishes at lambda -> 0
     assert lam_engine.log_mgf_cue_L2(1e-12, 32) == pytest.approx(0.0, abs=1e-12)

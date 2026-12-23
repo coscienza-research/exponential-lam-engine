@@ -236,6 +236,64 @@ def unstable_fraction_bound(P, N: int, L: int):
 PALEY_ZYGMUND_INSTABILITY = 3.0 / 32.0
 
 
+def simultaneous_rate(L: int) -> float:
+    """Proposition 1(v): all stored configurations are fixed points simultaneously,
+    with probability tending to one, exactly up to the load rate (L/2) log 2.
+
+    Above it, two stored tuples differ in a single bit; the field at that bit is
+    the same for both configurations, so one of the two is not a fixed point.
+    """
+    if L < 2:
+        raise ValueError("LAM requires L >= 2.")
+    return 0.5 * L * float(np.log(2.0))
+
+
+def expected_distance1_pairs(P, N: int, L: int):
+    """Expected number of unordered pairs of stored tuples at joint Hamming
+    distance one from each other or from each other's negative:
+    P (P - 1) L N 2^{-LN}. All stored configurations are fixed points roughly
+    with probability exp(-this value) (Proposition 1(v) and its simulation)."""
+    P_arr = np.asarray(P, dtype=np.float64)
+    log_val = np.log(L * N) - L * N * np.log(2.0)
+    return _as_float_or_array(P_arr * np.maximum(P_arr - 1.0, 0.0) * np.exp(log_val))
+
+
+def stored_fixed_points(xi: np.ndarray, chunk: int = 256) -> np.ndarray:
+    """Which stored configurations are fixed points of the exact-field dynamics.
+
+    Returns a boolean array of shape (P,): entry mu is True when, at the state
+    sigma = xi[mu], every neuron agrees with the sign of its exact field
+    (ties keep the current value, as in Algorithm 1). Cost O(P^2 L N).
+    """
+    P, L, N = xi.shape
+    X = xi.astype(np.float64)
+    out = np.ones(P, dtype=bool)
+    for m0 in range(0, P, chunk):
+        Xm = X[m0 : m0 + chunk]
+        M = np.einsum("pln,qln->pql", Xm, X) / N
+        S = M.sum(-1)
+        NQ = 0.5 * N * (S * S - (M * M).sum(-1))
+        for a in range(L):
+            G = S - M[:, :, a]
+            x = X[None, :, a, :] * Xm[:, None, a, :]
+            arg = NQ[:, :, None] - x * G[:, :, None]
+            arg -= arg.max(axis=1, keepdims=True)
+            h = (np.exp(arg) * np.sinh(X[None, :, a, :] * G[:, :, None])).sum(axis=1)
+            out[m0 : m0 + chunk] &= ~((Xm[:, a, :] * h) < 0).any(axis=1)
+    return out
+
+
+def distance1_pairs(xi: np.ndarray) -> int:
+    """Number of unordered pairs of stored tuples at joint Hamming distance one
+    from each other or from each other's negative."""
+    P, L, N = xi.shape
+    F = xi.reshape(P, L * N).astype(np.float64)
+    D = 0.5 * (L * N - F @ F.T)
+    iu = np.triu_indices(P, 1)
+    d = D[iu]
+    return int(np.sum(d == 1) + np.sum(d == L * N - 1))
+
+
 def near_copy_gap(L: int) -> dict:
     """Why the critical rate is exactly rho_L (Proposition 1(iv)).
 
